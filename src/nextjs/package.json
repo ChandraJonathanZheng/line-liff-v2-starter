@@ -21,6 +21,7 @@
   },
   "devDependencies": {
     "eslint": "9.13.0",
-    "eslint-config-next": "15.0.1"
+    "eslint-config-next": "15.0.1",
+    "supabase": "^3.4.0"
   }
 }

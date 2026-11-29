@@ -3,3 +3,4 @@
 .DS_Store
 /dist
 .netlify
+src/nextjs/docs/ui-feedback.txt
