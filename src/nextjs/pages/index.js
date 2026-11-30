@@ -60,6 +60,16 @@ export default function Home({ liff, liffError }) {
       });
     } catch { throw unreachable("Koneksi ke server gagal."); }
     const payload = await response.json().catch(() => ({}));
+    // Expired ID token: LIFF does not refresh it, so log in again once to get a fresh one.
+    if (response.status === 401 && payload.code === "LINE_AUTH" && liff?.isLoggedIn?.()) {
+      if (!window.sessionStorage.getItem("lineReloginAttempted")) {
+        window.sessionStorage.setItem("lineReloginAttempted", "1");
+        liff.logout(); liff.login({ redirectUri: window.location.href });
+        throw new Error("Sesi LINE kedaluwarsa, masuk ulang…");
+      }
+      throw unreachable(payload.error);
+    }
+    if (response.ok) window.sessionStorage.removeItem("lineReloginAttempted");
     if (response.status >= 500) throw unreachable(payload.error || "Server error.");
     if (!response.ok) throw new Error(payload.error || "Request failed.");
     return payload;
