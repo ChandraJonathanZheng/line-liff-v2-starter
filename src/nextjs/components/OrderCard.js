@@ -65,7 +65,7 @@ export default function OrderCard({ tenant, revealIndex = 0, viewerId, offlineMo
 
     {tenant.menuImageUrl
       ? <section className="menu-section"><button type="button" className="menu-preview" onClick={on.previewMenu} aria-label={`View ${tenant.name} menu`}><img src={tenant.menuImageUrl} alt={`${tenant.name} menu`} /></button></section>
-      : !isOwner && <section className="menu-section"><p>The owner hasn't uploaded a menu yet.</p></section>}
+      : !isOwner && <section className="menu-section"><p>The owner hasn&apos;t uploaded a menu yet.</p></section>}
 
     <div className="order-list-header"><button type="button" className="order-list-toggle" aria-expanded={!listCollapsed} aria-controls={listId} onClick={onToggleList}>{listCollapsed ? `Show orders (${tenant.orders.length}) ▾` : "Hide orders ▴"}</button></div>
     {!listCollapsed && <OrderTable id={listId} tenant={tenant} viewerId={viewerId} onTogglePaid={on.togglePaid} onEdit={on.editOrder} onDelete={on.deleteOrder} />}
