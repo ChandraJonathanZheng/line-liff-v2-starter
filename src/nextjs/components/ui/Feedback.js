@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useRef, useState } from "react";
+import Button from "./Button";
+import Modal, { ModalActions } from "./Modal";
 
 // Status messages: spinners, banners and empty states.
 export function Spinner() {
@@ -63,14 +65,18 @@ export function OfflineBanner({ liffError }) {
   </div>;
 }
 
-// Asks people who have not added the Official Account to add it; otherwise LINE cannot deliver their invoices.
-export function FriendPrompt({ onAdd, onClose }) {
-  return <div className="friend-prompt" role="status">
+// Centered dialog asking people who have not added the Official Account to add it;
+// otherwise LINE cannot deliver their invoices. The ref goes to the dialog box for the page's focus trap.
+export const FriendPrompt = forwardRef(function FriendPrompt({ onAdd, onClose }, ref) {
+  return <Modal ref={ref} className="confirm-modal friend-modal" labelledBy="friend-prompt-title">
+    <h2 id="friend-prompt-title">Get your invoices on LINE</h2>
     <p>Add Order Together on LINE to get your invoices and payment reminders.</p>
-    <button type="button" className="friend-add" onClick={onAdd}>Add on LINE</button>
-    <button type="button" className="friend-close" onClick={onClose} aria-label="Close">×</button>
-  </div>;
-}
+    <ModalActions>
+      <Button variant="secondary" onClick={onClose}>Not now</Button>
+      <Button autoFocus onClick={onAdd}>Add on LINE</Button>
+    </ModalActions>
+  </Modal>;
+});
 
 export function EmptyState({ title, text, actionLabel, onAction, actionDisabled }) {
   return <section className="empty-tab"><h1>{title}</h1><p>{text}</p>{actionLabel && <button className="empty-cta" onClick={onAction} disabled={actionDisabled}>{actionLabel}</button>}</section>;

@@ -349,8 +349,12 @@ export default function Home({ liff, liffError }) {
   const newOrderBlocked =
     modal === "order" && !activeOrder && activeStock.isFull;
 
+  // The friend prompt waits for the splash and for any other dialog to close.
+  const friendPromptOpen =
+    showFriendPrompt && !offlineMode && splash === "hidden" && !modal && !menuPreview;
+
   useEffect(() => {
-    if (!modal && !menuPreview) return undefined;
+    if (!modal && !menuPreview && !friendPromptOpen) return undefined;
     lastFocusedElementRef.current = document.activeElement;
     const focusableSelector =
       "button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex='-1'])";
@@ -362,7 +366,8 @@ export default function Home({ liff, liffError }) {
     const onKeyDown = (event) => {
       if (event.key === "Escape") {
         if (menuPreview) setMenuPreview(null);
-        else setModal(null);
+        else if (modal) setModal(null);
+        else dismissFriendPrompt();
         return;
       }
       if (event.key !== "Tab" || !dialogRef.current) return;
@@ -387,7 +392,7 @@ export default function Home({ liff, liffError }) {
       document.removeEventListener("keydown", onKeyDown);
       lastFocusedElementRef.current?.focus?.();
     };
-  }, [modal, menuPreview]);
+  }, [modal, menuPreview, friendPromptOpen]);
 
   const saveTenant = async (details) => {
     setIsWorking(true);
@@ -661,9 +666,6 @@ export default function Home({ liff, liffError }) {
       <main className="order-page">
         <div className="tenant-list">
           {offlineMode && <OfflineBanner liffError={liffError} />}
-          {showFriendPrompt && !offlineMode && (
-            <FriendPrompt onAdd={addOfficialAccount} onClose={dismissFriendPrompt} />
-          )}
           {loginState === "loading" && !liffError && (
             <p className="liff-notice">Checking LINE sign-in…</p>
           )}
@@ -771,6 +773,13 @@ export default function Home({ liff, liffError }) {
           )}
         </div>
       </main>
+      {friendPromptOpen && (
+        <FriendPrompt
+          ref={dialogRef}
+          onAdd={addOfficialAccount}
+          onClose={dismissFriendPrompt}
+        />
+      )}
       {modal === "tenant" && (
         <TenantModal
           ref={dialogRef}

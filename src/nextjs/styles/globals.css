@@ -117,10 +117,9 @@ button:not(:disabled):active, .menu-upload:active { transform: scale(.97); }
 @keyframes offline-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-6px); } }
 
 /* "Add on LINE" prompt: shown to people who have not added the Official Account. */
-.friend-prompt { display: flex; align-items: center; gap: 10px; margin: 0 0 22px; padding: 10px 10px 10px 14px; border: 1px solid #dbe8fb; border-radius: 10px; background: #fff; font-size: 13px; animation: offline-in .25s ease both; }
-.friend-prompt p { flex: 1 1 auto; margin: 0; color: var(--ink); line-height: 1.45; }
-.friend-add { flex: 0 0 auto; min-height: 34px; padding: 6px 12px; border: 1px solid var(--blue); border-radius: 8px; color: #fff; background: var(--blue); font-size: 12px; font-weight: 700; }
-.friend-add:hover { opacity: .85; }
-.friend-close { flex: 0 0 auto; width: 28px; height: 28px; border: 0; border-radius: 50%; color: var(--muted); background: transparent; font-size: 18px; line-height: 1; }
-.friend-close:hover { background: #eef2f7; }
-@media (max-width: 600px) { .friend-prompt { flex-wrap: wrap; }.friend-prompt p { flex-basis: calc(100% - 38px); } }
+.friend-modal { width: min(380px, 100%); animation: friend-pop .28s cubic-bezier(.2,.9,.3,1.2) both; }
+.friend-modal h2 { margin: 0; font-size: 20px; }
+.modal-backdrop:has(.friend-modal) { backdrop-filter: blur(8px); animation: friend-fade .2s ease both; }
+@keyframes friend-pop { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: none; } }
+@keyframes friend-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .friend-modal, .modal-backdrop:has(.friend-modal) { animation: none; } }
