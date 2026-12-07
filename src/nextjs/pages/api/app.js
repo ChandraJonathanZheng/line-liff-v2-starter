@@ -1,6 +1,13 @@
 import { getLineIdentity, LineAuthError } from "../../lib/server/line";
 import { getDb, transaction } from "../../lib/server/db";
 import { signedMenuImageUrl } from "../../lib/server/menuImageUrl";
+import { invoiceMessage, notify, ownerPaidMessage, receiptMessage, reminderMessage } from "../../lib/server/notifications";
+
+// Columns the LINE messages need. Price is read as a number so totals can be computed.
+const ORDER_FIELDS = "id, menu, quantity, price::float8 as price, notes, ordered_by_line_user_id, ordered_by_name, is_paid";
+const ROOM_FIELDS = "name, currency_code, payment_notes, pickup_notes, owner_line_user_id, ordering_deadline, is_archived";
+// A room can send one round of payment reminders per this window.
+const REMINDER_COOLDOWN = "1 hour";
 
 // A compressed 1.5 MB WebP becomes roughly 2 MB when encoded as Base64 in JSON.
 export const config = { api: { bodyParser: { sizeLimit: "3mb" } } };
@@ -229,7 +236,7 @@ export default async function handler(request, response) {
     if (action === "order.save") {
       const { tenantId, order = {} } = request.body;
       await memberRole(db, tenantId, identity.sub);
-      const { rows: [tenant] } = await db.query("select ordering_deadline, is_archived from tenants where id = $1", [tenantId]);
+      const { rows: [tenant] } = await db.query(`select ${ROOM_FIELDS} from tenants where id = $1`, [tenantId]);
       if (!tenant) return json(response, 404, { error: "Order room not found." });
       if (tenant.is_archived) return json(response, 400, { error: "This order room is closed." });
       if (tenant.ordering_deadline && new Date(tenant.ordering_deadline) <= new Date()) return json(response, 400, { error: "The order deadline has passed." });
@@ -238,10 +245,11 @@ export default async function handler(request, response) {
       if (!Number.isInteger(quantity) || quantity < 1) return json(response, 400, { error: "Quantity must be a whole number of at least 1." });
       const fields = [order.menu?.trim(), quantity, Math.max(0, Number(order.price) || 0), order.notes?.trim() || null];
       if (!fields[0]) return json(response, 400, { error: "Menu is required." });
+      let saved;
       try {
         // Editing keeps the original orderer, so an owner fixing a member's order does not take it over.
-        if (order.id) await db.query("update tenant_orders set menu = $1, quantity = $2, price = $3, notes = $4 where id = $5 and tenant_id = $6", [...fields, order.id, tenantId]);
-        else await db.query("insert into tenant_orders (menu, quantity, price, notes, tenant_id, ordered_by_line_user_id, ordered_by_name) values ($1, $2, $3, $4, $5, $6, $7)", [...fields, tenantId, identity.sub, identity.name || "LINE User"]);
+        if (order.id) ({ rows: [saved] } = await db.query(`update tenant_orders set menu = $1, quantity = $2, price = $3, notes = $4 where id = $5 and tenant_id = $6 returning ${ORDER_FIELDS}`, [...fields, order.id, tenantId]));
+        else ({ rows: [saved] } = await db.query(`insert into tenant_orders (menu, quantity, price, notes, tenant_id, ordered_by_line_user_id, ordered_by_name) values ($1, $2, $3, $4, $5, $6, $7) returning ${ORDER_FIELDS}`, [...fields, tenantId, identity.sub, identity.name || "LINE User"]));
       } catch (error) {
         if (error.message === "MAX_ORDER_REACHED") {
           const { remaining = 0 } = errorDetails(error);
@@ -250,16 +258,62 @@ export default async function handler(request, response) {
         if (error.message === "ROOM_CLOSED") return json(response, 400, { error: "This order room is closed." });
         throw error;
       }
+      // The invoice goes to the person who ordered, also when the owner edited it for them.
+      if (saved) {
+        await notify(db, {
+          kind: order.id ? "invoice_updated" : "invoice", tenantId, orderId: saved.id, to: saved.ordered_by_line_user_id,
+          message: invoiceMessage(tenant, saved, { updated: Boolean(order.id) }),
+        });
+      }
       return json(response, 200, { ok: true });
     }
 
     if (action === "order.pay") {
       const { tenantId, orderId, isPaid } = request.body;
       if (!UUID.test(String(tenantId)) || !UUID.test(String(orderId))) return json(response, 404, { error: "Order not found." });
-      const { rows: [order] } = await db.query("select ordered_by_line_user_id from tenant_orders where id = $1 and tenant_id = $2", [orderId, tenantId]);
+      const { rows: [order] } = await db.query(`select ${ORDER_FIELDS} from tenant_orders where id = $1 and tenant_id = $2`, [orderId, tenantId]);
       if (!order) return json(response, 404, { error: "Order not found." });
       if (order.ordered_by_line_user_id !== identity.sub) return json(response, 403, { error: "You can only mark your own order as paid." });
       await db.query("update tenant_orders set is_paid = $3 where id = $1 and tenant_id = $2", [orderId, tenantId, !!isPaid]);
+      // Only unpaid → paid sends messages; Undo stays silent.
+      if (isPaid && !order.is_paid) {
+        const { rows: [tenant] } = await db.query(`select ${ROOM_FIELDS} from tenants where id = $1`, [tenantId]);
+        if (tenant) {
+          await notify(db, { kind: "payment_receipt", tenantId, orderId, to: identity.sub, message: receiptMessage(tenant, order) });
+          if (tenant.owner_line_user_id !== identity.sub) {
+            await notify(db, { kind: "payment_owner", tenantId, orderId, to: tenant.owner_line_user_id, message: ownerPaidMessage(tenant, order) });
+          }
+        }
+      }
+      return json(response, 200, { ok: true });
+    }
+
+    if (action === "order.remind") {
+      const { tenantId } = request.body;
+      if (await memberRole(db, tenantId, identity.sub) !== "owner") return json(response, 403, { error: "Only the owner can send payment reminders." });
+      const { rows: [tenant] } = await db.query(`select ${ROOM_FIELDS} from tenants where id = $1`, [tenantId]);
+      if (!tenant) return json(response, 404, { error: "Order room not found." });
+      if (tenant.is_archived) return json(response, 400, { error: "This order room is closed." });
+      // Only reminders that reached someone count, so a round that failed (no token, quota used up) can be retried.
+      const { rows: recent } = await db.query(
+        `select 1 from line_notifications where tenant_id = $1 and kind = 'reminder' and status = 'sent' and created_at > now() - interval '${REMINDER_COOLDOWN}' limit 1`,
+        [tenantId],
+      );
+      if (recent.length) return json(response, 429, { error: "You already sent a reminder in the last hour." });
+      const { rows: unpaid } = await db.query(
+        `select ${ORDER_FIELDS} from tenant_orders where tenant_id = $1 and not is_paid and ordered_by_line_user_id <> $2 order by created_at`,
+        [tenantId, identity.sub],
+      );
+      if (!unpaid.length) return json(response, 400, { error: "Everyone has paid." });
+      // One message per person, listing all of their unpaid orders.
+      const byPerson = new Map();
+      for (const order of unpaid) byPerson.set(order.ordered_by_line_user_id, [...(byPerson.get(order.ordered_by_line_user_id) || []), order]);
+      const results = await Promise.all([...byPerson].map(([to, orders]) => notify(db, { kind: "reminder", tenantId, to, message: reminderMessage(tenant, orders) })));
+      return json(response, 200, { sent: results.filter((result) => result.status === "sent").length, failed: results.filter((result) => result.status !== "sent").length });
+    }
+
+    if (action === "profile.friendship") {
+      await db.query("update line_users set is_oa_friend = $2, updated_at = now() where line_user_id = $1", [identity.sub, Boolean(request.body.isFriend)]);
       return json(response, 200, { ok: true });
     }
 

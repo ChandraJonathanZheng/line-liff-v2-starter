@@ -136,3 +136,19 @@ drop trigger if exists tenants_max_order_not_below_current on tenants;
 create trigger tenants_max_order_not_below_current
   before update of max_order_quantity on tenants
   for each row execute function enforce_tenant_max_not_below_current();
+
+-- LINE notifications: whether the user has added the Official Account, and a log of every push message.
+alter table line_users add column if not exists is_oa_friend boolean;
+
+create table if not exists line_notifications (
+  id uuid primary key default gen_random_uuid(),
+  kind text not null check (kind in ('invoice', 'invoice_updated', 'payment_receipt', 'payment_owner', 'reminder')),
+  tenant_id uuid references tenants(id) on delete cascade,
+  order_id uuid, -- no foreign key: orders are deleted when a room closes
+  line_user_id text not null references line_users(line_user_id) on delete cascade,
+  status text not null check (status in ('sent', 'failed', 'skipped')),
+  error text,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists line_notifications_tenant_kind_idx on line_notifications(tenant_id, kind, created_at desc);

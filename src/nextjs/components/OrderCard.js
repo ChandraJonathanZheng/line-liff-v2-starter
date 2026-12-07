@@ -11,6 +11,8 @@ export default function OrderCard({ tenant, revealIndex = 0, viewerId, offlineMo
   const paidCount = tenant.orders.filter((order) => order.is_paid).length;
   const allPaid = tenant.orders.length > 0 && paidCount === tenant.orders.length;
   const myPaid = myOrders.length > 0 && myOrders.every((order) => order.is_paid);
+  // Reminders go only to other people; the owner's own unpaid orders do not count.
+  const othersUnpaid = tenant.orders.some((order) => !order.is_paid && order.ordered_by_line_user_id !== viewerId);
   const status = orderStatus(tenant.ordering_deadline);
   const orderingClosed = status.className === "closed";
   const stock = stockInfo(tenant);
@@ -59,6 +61,7 @@ export default function OrderCard({ tenant, revealIndex = 0, viewerId, offlineMo
 
     {isOwner && <div className="tenant-tools">
       {!offlineMode && <button className="invite-button" onClick={on.invite}>Invite friends</button>}
+      {!offlineMode && othersUnpaid && <button className="invite-button" onClick={on.remindUnpaid}>Remind unpaid</button>}
       <label className="menu-upload"><input type="file" accept="image/*" onChange={on.uploadMenu} />{tenant.menuImageUrl ? "Replace menu" : "Upload menu"}</label>
       <button className={stock.isFull ? "finish-button highlight" : "finish-button"} disabled={!tenant.orders.length} onClick={on.closeOrder}>Close order</button>
     </div>}

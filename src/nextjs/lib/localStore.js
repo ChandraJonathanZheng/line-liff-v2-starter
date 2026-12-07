@@ -134,6 +134,8 @@ export async function localApi(method = "GET", body = {}, profileName = "Guest")
   }
 
   if (action === "invite.create" || action === "invite.accept") fail("Inviting friends needs LINE and the server. In offline mode, data stays on this device.");
+  if (action === "order.remind") fail("Reminders need LINE and the server. In offline mode, data stays on this device.");
+  if (action === "profile.friendship") return { ok: true };
   fail("Unknown action.");
 }
 

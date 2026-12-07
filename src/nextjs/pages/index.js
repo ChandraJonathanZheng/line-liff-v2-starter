@@ -12,6 +12,7 @@ import {
   EmptyState,
   ErrorBanner,
   NoticeBanner,
+  FriendPrompt,
   OfflineBanner,
   SavingOverlay,
 } from "../components/ui/Feedback";
@@ -54,6 +55,7 @@ export default function Home({ liff, liffError }) {
   const [lastArchivedTenant, setLastArchivedTenant] = useState(null);
   const [collapsedOrderLists, setCollapsedOrderLists] = useState([]);
   const [offlineMode, setOfflineMode] = useState(false);
+  const [showFriendPrompt, setShowFriendPrompt] = useState(false);
   const [splash, setSplash] = useState("showing");
   const [switchingTab, setSwitchingTab] = useState(false);
   const switchTimerRef = useRef(null);
@@ -491,6 +493,45 @@ export default function Home({ liff, liffError }) {
     }
   };
 
+  // LINE delivers invoices only to people who added the Official Account. Ask once per session, and tell the server.
+  const officialAccountId = process.env.LINE_OA_BASIC_ID;
+  useEffect(() => {
+    if (!liff?.getFriendship || liffError || offlineMode || loginState !== "ready") return;
+    let cancelled = false;
+    liff.getFriendship()
+      .then(({ friendFlag }) => {
+        if (cancelled) return;
+        let dismissed = false;
+        try { dismissed = window.sessionStorage.getItem("friendPromptDismissed") === "1"; } catch { /* storage unavailable */ }
+        setShowFriendPrompt(!friendFlag && !dismissed && Boolean(officialAccountId));
+        serverRequest("POST", { action: "profile.friendship", isFriend: friendFlag }).catch(() => { /* not needed to use the app */ });
+      })
+      .catch(() => { /* Official Account not linked to this LIFF app yet */ });
+    return () => { cancelled = true; };
+  }, [liff, liffError, offlineMode, loginState, serverRequest, officialAccountId]);
+
+  const dismissFriendPrompt = () => {
+    setShowFriendPrompt(false);
+    try { window.sessionStorage.setItem("friendPromptDismissed", "1"); } catch { /* storage unavailable */ }
+  };
+  const addOfficialAccount = () => {
+    liff?.openWindow?.({ url: `https://line.me/R/ti/p/${officialAccountId}`, external: false });
+    dismissFriendPrompt();
+  };
+
+  const remindUnpaid = async (tenant) => {
+    setIsWorking(true);
+    try {
+      const { sent, failed } = await api("POST", { action: "order.remind", tenantId: tenant.id });
+      if (sent) setNotice(`Reminder sent to ${sent} ${sent === 1 ? "person" : "people"}.${failed ? ` ${failed} didn't get it on LINE.` : ""}`);
+      else setError("No one got the reminder. They may not have added Order Together on LINE.");
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setIsWorking(false);
+    }
+  };
+
   const inviteFriends = async (tenant) => {
     setIsWorking(true);
     try {
@@ -620,6 +661,9 @@ export default function Home({ liff, liffError }) {
       <main className="order-page">
         <div className="tenant-list">
           {offlineMode && <OfflineBanner liffError={liffError} />}
+          {showFriendPrompt && !offlineMode && (
+            <FriendPrompt onAdd={addOfficialAccount} onClose={dismissFriendPrompt} />
+          )}
           {loginState === "loading" && !liffError && (
             <p className="liff-notice">Checking LINE sign-in…</p>
           )}
@@ -689,6 +733,7 @@ export default function Home({ liff, liffError }) {
                 on={{
                   editRoom: () => openTenant(tenant),
                   invite: () => inviteFriends(tenant),
+                  remindUnpaid: () => remindUnpaid(tenant),
                   uploadMenu: (event) => uploadMenu(event, tenant),
                   closeOrder: () => {
                     setActiveTenant(tenant);

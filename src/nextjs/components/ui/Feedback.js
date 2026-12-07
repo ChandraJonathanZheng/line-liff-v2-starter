@@ -63,6 +63,15 @@ export function OfflineBanner({ liffError }) {
   </div>;
 }
 
+// Asks people who have not added the Official Account to add it; otherwise LINE cannot deliver their invoices.
+export function FriendPrompt({ onAdd, onClose }) {
+  return <div className="friend-prompt" role="status">
+    <p>Add Order Together on LINE to get your invoices and payment reminders.</p>
+    <button type="button" className="friend-add" onClick={onAdd}>Add on LINE</button>
+    <button type="button" className="friend-close" onClick={onClose} aria-label="Close">×</button>
+  </div>;
+}
+
 export function EmptyState({ title, text, actionLabel, onAction, actionDisabled }) {
   return <section className="empty-tab"><h1>{title}</h1><p>{text}</p>{actionLabel && <button className="empty-cta" onClick={onAction} disabled={actionDisabled}>{actionLabel}</button>}</section>;
 }
