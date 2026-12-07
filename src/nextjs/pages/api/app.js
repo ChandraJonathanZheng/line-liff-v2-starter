@@ -30,9 +30,9 @@ function parseTenantDetails(body) {
   const name = body.name?.trim();
   const orderingDeadline = body.orderingDeadline ? new Date(body.orderingDeadline) : null;
   const currencyCode = body.currencyCode || "TWD";
-  if (!name) throw new InputError("Tenant name is required.");
+  if (!name) throw new InputError("Merchant name is required.");
   if (!CURRENCIES.includes(currencyCode)) throw new InputError("Currency is invalid.");
-  if (orderingDeadline && Number.isNaN(orderingDeadline.valueOf())) throw new InputError("Ordering deadline is invalid.");
+  if (orderingDeadline && Number.isNaN(orderingDeadline.valueOf())) throw new InputError("Order deadline is invalid.");
   const maxOrder = parseMaxOrder(body.maxOrderQuantity);
   if (maxOrder.error) throw new InputError(maxOrder.error);
   return { name, description: body.description?.trim() || null, currencyCode, orderingDeadline: orderingDeadline?.toISOString() || null, pickupNotes: body.pickupNotes?.trim() || null, paymentNotes: body.paymentNotes?.trim() || null, maxOrder };
@@ -50,9 +50,9 @@ async function authenticate(request) {
 }
 
 async function memberRole(db, tenantId, lineUserId) {
-  if (!UUID.test(String(tenantId))) throw new ForbiddenError("You do not have access to this tenant.");
+  if (!UUID.test(String(tenantId))) throw new ForbiddenError("You don't have access to this order room.");
   const { rows } = await db.query("select role from tenant_members where tenant_id = $1 and line_user_id = $2", [tenantId, lineUserId]);
-  if (!rows.length) throw new ForbiddenError("You do not have access to this tenant.");
+  if (!rows.length) throw new ForbiddenError("You don't have access to this order room.");
   return rows[0].role;
 }
 
@@ -115,9 +115,9 @@ async function autoArchiveExpired(lineUserId) {
 
 async function storeMenuImage(db, tenantId, image) {
   const match = /^data:(image\/(?:webp|jpeg|png));base64,([a-z0-9+/=]+)$/i.exec(image || "");
-  if (!match) throw new InputError("Please choose a valid JPG, PNG, or WebP image.");
+  if (!match) throw new InputError("Choose a JPG, PNG or WebP image.");
   const file = Buffer.from(match[2], "base64");
-  if (!file.length || file.length > 1_500_000) throw new InputError("Compressed image must be smaller than 1.5 MB.");
+  if (!file.length || file.length > 1_500_000) throw new InputError("This image is still larger than 1.5 MB. Choose a smaller image.");
   await db.query(
     `insert into tenant_menu_images (tenant_id, content_type, data, updated_at) values ($1, $2, $3, now())
      on conflict (tenant_id) do update set content_type = excluded.content_type, data = excluded.data, updated_at = now()`,
@@ -129,7 +129,7 @@ async function storeMenuImage(db, tenantId, image) {
 // Uploads one room that was created offline on the user's device. One transaction: all or nothing.
 async function importOfflineTenant(identity, source) {
   const name = source?.name?.trim();
-  if (!name) throw new InputError("Tenant name is required.");
+  if (!name) throw new InputError("Merchant name is required.");
   const currencyCode = CURRENCIES.includes(source.currency_code) ? source.currency_code : "TWD";
   const deadline = source.ordering_deadline ? new Date(source.ordering_deadline) : null;
   const maxOrder = Number.isInteger(source.max_order_quantity) && source.max_order_quantity >= 1 ? source.max_order_quantity : null;
@@ -195,7 +195,7 @@ export default async function handler(request, response) {
     if (action === "tenant.rename") {
       const details = parseTenantDetails(request.body);
       const { tenantId } = request.body;
-      if (await memberRole(db, tenantId, identity.sub) !== "owner") return json(response, 403, { error: "Only the owner can rename this tenant." });
+      if (await memberRole(db, tenantId, identity.sub) !== "owner") return json(response, 403, { error: "Only the owner can edit this order room." });
       try {
         await db.query(
           `update tenants set name = $2, description = $3, currency_code = $4, ordering_deadline = $5, pickup_notes = $6, payment_notes = $7,
@@ -212,10 +212,10 @@ export default async function handler(request, response) {
 
     if (action === "tenant.delete") {
       const { tenantId } = request.body;
-      if (await memberRole(db, tenantId, identity.sub) !== "owner") return json(response, 403, { error: "Only the owner can delete this tenant." });
+      if (await memberRole(db, tenantId, identity.sub) !== "owner") return json(response, 403, { error: "Only the owner can delete this order room." });
       // Orders, members, invites, archives and the menu image are removed by ON DELETE CASCADE.
       const { rowCount } = await db.query("delete from tenants where id = $1", [tenantId]);
-      if (!rowCount) return json(response, 404, { error: "Tenant not found." });
+      if (!rowCount) return json(response, 404, { error: "Order room not found." });
       return json(response, 200, { ok: true });
     }
 
@@ -230,10 +230,10 @@ export default async function handler(request, response) {
       const { tenantId, order = {} } = request.body;
       await memberRole(db, tenantId, identity.sub);
       const { rows: [tenant] } = await db.query("select ordering_deadline, is_archived from tenants where id = $1", [tenantId]);
-      if (!tenant) return json(response, 404, { error: "Tenant not found." });
+      if (!tenant) return json(response, 404, { error: "Order room not found." });
       if (tenant.is_archived) return json(response, 400, { error: "This order room is closed." });
-      if (tenant.ordering_deadline && new Date(tenant.ordering_deadline) <= new Date()) return json(response, 400, { error: "The ordering deadline has passed." });
-      if (order.id && !(await canModifyOrder(db, tenantId, order.id, identity.sub))) return json(response, 403, { error: "You can edit only your own order." });
+      if (tenant.ordering_deadline && new Date(tenant.ordering_deadline) <= new Date()) return json(response, 400, { error: "The order deadline has passed." });
+      if (order.id && !(await canModifyOrder(db, tenantId, order.id, identity.sub))) return json(response, 403, { error: "You can only edit your own order." });
       const quantity = Number(order.quantity);
       if (!Number.isInteger(quantity) || quantity < 1) return json(response, 400, { error: "Quantity must be a whole number of at least 1." });
       const fields = [order.menu?.trim(), quantity, Math.max(0, Number(order.price) || 0), order.notes?.trim() || null];
@@ -245,7 +245,7 @@ export default async function handler(request, response) {
       } catch (error) {
         if (error.message === "MAX_ORDER_REACHED") {
           const { remaining = 0 } = errorDetails(error);
-          return json(response, 409, { error: remaining > 0 ? `Only ${remaining} left in this room.` : "This room is sold out.", code: "MAX_ORDER_REACHED", remaining });
+          return json(response, 409, { error: remaining > 0 ? `Only ${remaining} left in this order room.` : "This order room is sold out.", code: "MAX_ORDER_REACHED", remaining });
         }
         if (error.message === "ROOM_CLOSED") return json(response, 400, { error: "This order room is closed." });
         throw error;
@@ -258,27 +258,27 @@ export default async function handler(request, response) {
       if (!UUID.test(String(tenantId)) || !UUID.test(String(orderId))) return json(response, 404, { error: "Order not found." });
       const { rows: [order] } = await db.query("select ordered_by_line_user_id from tenant_orders where id = $1 and tenant_id = $2", [orderId, tenantId]);
       if (!order) return json(response, 404, { error: "Order not found." });
-      if (order.ordered_by_line_user_id !== identity.sub) return json(response, 403, { error: "You can update the payment status only for your own order." });
+      if (order.ordered_by_line_user_id !== identity.sub) return json(response, 403, { error: "You can only mark your own order as paid." });
       await db.query("update tenant_orders set is_paid = $3 where id = $1 and tenant_id = $2", [orderId, tenantId, !!isPaid]);
       return json(response, 200, { ok: true });
     }
 
     if (action === "order.delete") {
       const { tenantId, orderId } = request.body;
-      if (!(await canModifyOrder(db, tenantId, orderId, identity.sub))) return json(response, 403, { error: "You can delete only your own order." });
+      if (!(await canModifyOrder(db, tenantId, orderId, identity.sub))) return json(response, 403, { error: "You can only delete your own order." });
       await db.query("delete from tenant_orders where id = $1 and tenant_id = $2", [orderId, tenantId]);
       return json(response, 200, { ok: true });
     }
 
     if (action === "order.archive") {
       const { tenantId } = request.body;
-      if (await memberRole(db, tenantId, identity.sub) !== "owner") return json(response, 403, { error: "Only the owner can finish this order." });
+      if (await memberRole(db, tenantId, identity.sub) !== "owner") return json(response, 403, { error: "Only the owner can close this order room." });
       // One transaction: the room is locked and closed first, so no order can slip in between the snapshot and the delete.
       const result = await transaction(async (client) => {
         const { rows: [tenant] } = await client.query("select id, currency_code, max_order_quantity, is_archived from tenants where id = $1 for update", [tenantId]);
-        if (!tenant) return { status: 404, error: "Tenant not found." };
+        if (!tenant) return { status: 404, error: "Order room not found." };
         const { rows: [{ count }] } = await client.query("select count(*)::int as count from tenant_orders where tenant_id = $1", [tenantId]);
-        if (!count) return { status: 400, error: "There are no active orders to archive." };
+        if (!count) return { status: 400, error: "There are no orders to close." };
         if (!tenant.is_archived) await client.query("update tenants set is_archived = true, archived_at = now(), updated_at = now() where id = $1", [tenantId]);
         await snapshotOrders(client, tenant, identity.sub);
         return null;
@@ -313,6 +313,6 @@ export default async function handler(request, response) {
     if (error instanceof ForbiddenError) return json(response, 403, { error: error.message });
     if (error instanceof LineAuthError) return json(response, 401, { error: error.message, code: "LINE_AUTH", reason: error.reason });
     console.error("API error", error);
-    return json(response, 500, { error: error.message || "Unexpected server error." });
+    return json(response, 500, { error: error.message || "Server error. Try again." });
   }
 }

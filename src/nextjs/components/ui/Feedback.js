@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from "react";
+
 // Status messages: spinners, banners and empty states.
 export function Spinner() {
   return <span className="spinner" />;
@@ -9,19 +11,56 @@ export function LoadingState({ label }) {
 
 // Full-screen overlay shown while a request is saving.
 export function SavingOverlay() {
-  return <div className="request-buffer" role="status" aria-live="polite"><div><Spinner /><strong>Saving changes</strong><small>Please wait a moment…</small></div></div>;
+  return <div className="request-buffer" role="status" aria-live="polite"><div><Spinner /><strong>Saving changes</strong></div></div>;
 }
 
 export function ErrorBanner({ message }) {
   return <p className="app-error" role="alert">{message}</p>;
 }
 
+// Island-style pop-up for the result of an action. It grows out of a small pill, then closes itself:
+// after 4 s, or 8 s when it carries an action button.
+const ISLAND_EXIT_MS = 260;
 export function NoticeBanner({ message, action, onClose }) {
-  return <div className="app-notice" role="status"><span>{message}</span><span className="notice-actions">{action}<button onClick={onClose}>Close</button></span></div>;
+  const [leaving, setLeaving] = useState(false);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+  const hasAction = Boolean(action);
+
+  // Timers follow the message, not the render: the page re-renders on every poll.
+  useEffect(() => {
+    setLeaving(false);
+    const visibleMs = hasAction ? 8000 : 4000;
+    const leave = window.setTimeout(() => setLeaving(true), visibleMs);
+    const close = window.setTimeout(() => onCloseRef.current(), visibleMs + ISLAND_EXIT_MS);
+    return () => { window.clearTimeout(leave); window.clearTimeout(close); };
+  }, [message, hasAction]);
+
+  const dismiss = () => { setLeaving(true); window.setTimeout(() => onCloseRef.current(), ISLAND_EXIT_MS); };
+
+  return <div className={leaving ? "island leaving" : "island"} role="status">
+    <span className="island-message">{message}</span>
+    {action && <span className="island-action">{action}</span>}
+    <button type="button" className="island-close" onClick={dismiss} aria-label="Close notification">×</button>
+  </div>;
 }
 
+// Shown when offline mode starts; hides itself after 3 s or when closed. It shows again the next time offline mode starts.
+const OFFLINE_VISIBLE_MS = 3000;
+const OFFLINE_EXIT_MS = 250;
 export function OfflineBanner({ liffError }) {
-  return <p className="offline-notice" role="status"><strong>Offline mode</strong> — {liffError ? "LINE tidak tersambung" : "server tidak tersambung"}. Room dan order disimpan di perangkat ini dulu, lalu otomatis disinkronkan ke server {liffError ? "saat aplikasi dibuka lagi dari LINE" : "begitu koneksi kembali"}.</p>;
+  const [state, setState] = useState("visible");
+  useEffect(() => {
+    const leave = window.setTimeout(() => setState("leaving"), OFFLINE_VISIBLE_MS);
+    const hide = window.setTimeout(() => setState("hidden"), OFFLINE_VISIBLE_MS + OFFLINE_EXIT_MS);
+    return () => { window.clearTimeout(leave); window.clearTimeout(hide); };
+  }, []);
+  const dismiss = () => { setState("leaving"); window.setTimeout(() => setState("hidden"), OFFLINE_EXIT_MS); };
+  if (state === "hidden") return null;
+  return <div className={state === "leaving" ? "offline-notice leaving" : "offline-notice"} role="status">
+    <p><strong>Offline mode.</strong> {liffError ? "LINE isn't connected" : "Can't reach the server"}. Rooms and orders are saved on this device and sync to the server {liffError ? "when you open the app from LINE again" : "when the connection is back"}.</p>
+    <button type="button" className="offline-close" onClick={dismiss} aria-label="Close offline notice">×</button>
+  </div>;
 }
 
 export function EmptyState({ title, text, actionLabel, onAction, actionDisabled }) {

@@ -3,7 +3,7 @@ import { formatCurrency, formatDeadline, groupTotal, itemCount, orderStatus, ord
 import OrderTable from "./OrderTable";
 
 // One open order room: status, totals, owner tools, menu, order list and the add-order button.
-export default function OrderCard({ tenant, index, viewerId, offlineMode, canAct, listCollapsed, onToggleList, on }) {
+export default function OrderCard({ tenant, revealIndex = 0, viewerId, offlineMode, canAct, listCollapsed, onToggleList, on }) {
   const isOwner = tenant.role === "owner";
   const items = itemCount(tenant.orders);
   const myOrders = tenant.orders.filter((order) => order.ordered_by_line_user_id === viewerId);
@@ -19,30 +19,43 @@ export default function OrderCard({ tenant, index, viewerId, offlineMode, canAct
   const statusClass = orderingClosed ? status.className : stock.isFull ? "closed" : nearlyFull ? "closing" : status.className;
   const listId = `order-list-${tenant.id}`;
 
-  return <section className="order-card">
+  // One figure leads per role: the owner watches the group total, a participant watches what they owe.
+  const money = (amount) => formatCurrency(amount, tenant.currency_code);
+  const groupPayment = tenant.orders.length === 0 ? "No orders yet" : allPaid ? "All paid" : `${paidCount}/${tenant.orders.length} paid`;
+  const myPayment = myOrders.length === 0 ? "No order yet" : myPaid ? "Paid" : "Unpaid";
+  const people = { label: "People", value: new Set(tenant.orders.map((order) => order.ordered_by_line_user_id)).size };
+  const lead = isOwner
+    ? { label: "Group total", value: money(groupTotal(tenant.orders)), note: groupPayment, complete: allPaid }
+    : { label: "My order", value: money(myTotal), note: myPayment, complete: myPaid };
+  const rest = isOwner
+    ? [{ label: "My order", value: money(myTotal) }, people, { label: "My payment", value: myPayment, complete: myPaid }]
+    : [{ label: "Group total", value: money(groupTotal(tenant.orders)) }, people, { label: "Payment", value: groupPayment, complete: allPaid }];
+
+  return <section className="order-card" style={{ "--reveal-index": revealIndex }}>
     <header className="order-header">
       <div>
-        <p className={`eyebrow room-status ${statusClass}`}>ORDER ROOM {index + 1} · {statusLabel}</p>
+        <p className={`eyebrow room-status ${statusClass}`}>{statusLabel}</p>
         <div className="tenant-title"><h1>{tenant.name}</h1>{isOwner && <button className={stock.isFull ? "edit-tenant highlight" : "edit-tenant"} aria-label={`Edit ${tenant.name} order room`} onClick={on.editRoom}>Edit</button>}</div>
-        <p className="subtitle">{tenant.description || (orderingClosed ? "The ordering deadline has passed." : "Add your order before this room closes.")}</p>
+        {tenant.description && <p className="subtitle">{tenant.description}</p>}
       </div>
       <div className="order-count"><strong>{stock.max != null ? `${items}/${stock.max}` : items}</strong><span>items</span></div>
     </header>
 
     <section className="order-summary" aria-label={`${tenant.name} summary`}>
-      <div><span>Group total</span><strong>{formatCurrency(groupTotal(tenant.orders), tenant.currency_code)}</strong></div>
-      <div><span>My order</span><strong>{formatCurrency(myTotal, tenant.currency_code)}</strong></div>
-      <div><span>People</span><strong>{new Set(tenant.orders.map((order) => order.ordered_by_line_user_id)).size}</strong></div>
-      <div><span>My status</span><strong className={myPaid ? "payment-complete" : ""}>{myOrders.length === 0 ? "No order yet" : myPaid ? "Paid" : "Unpaid"}</strong></div>
-      <div><span>Payment</span><strong className={allPaid ? "payment-complete" : ""}>{allPaid ? "All paid" : `${paidCount}/${tenant.orders.length} paid`}</strong></div>
+      <div className="summary-lead">
+        <span>{lead.label}</span>
+        <strong>{lead.value}</strong>
+        <small className={lead.complete ? "payment-complete" : ""}>{lead.note}</small>
+      </div>
+      {rest.map((stat) => <div key={stat.label}><span>{stat.label}</span><strong className={stat.complete ? "payment-complete" : ""}>{stat.value}</strong></div>)}
     </section>
 
-    <section className="coordination-details" aria-label={`${tenant.name} coordination details`}>
-      <div><span>Order deadline</span><strong>{formatDeadline(tenant.ordering_deadline)}</strong></div>
-      {stock.max != null && <div className={stock.isFull ? "stock-full" : ""}><span>Maximum order</span><strong>{stock.isFull ? `Sold out · ${stock.used}/${stock.max} items` : `${stock.remaining} of ${stock.max} left`}</strong></div>}
+    {(tenant.ordering_deadline || stock.max != null || tenant.pickup_notes || tenant.payment_notes) && <section className="coordination-details" aria-label={`${tenant.name} coordination details`}>
+      {tenant.ordering_deadline && <div><span>Order deadline</span><strong>{formatDeadline(tenant.ordering_deadline)}</strong></div>}
+      {stock.max != null && <div className={stock.isFull ? "stock-full" : ""}><span>Maximum order</span><strong>{`${stock.remaining} of ${stock.max} left`}</strong></div>}
       {tenant.pickup_notes && <div><span>Pickup</span><strong>{tenant.pickup_notes}</strong></div>}
       {tenant.payment_notes && <div><span>Payment</span><strong>{tenant.payment_notes}</strong></div>}
-    </section>
+    </section>}
 
     {isOwner && <div className="tenant-tools">
       {!offlineMode && <button className="invite-button" onClick={on.invite}>Invite friends</button>}
@@ -50,15 +63,14 @@ export default function OrderCard({ tenant, index, viewerId, offlineMode, canAct
       <button className={stock.isFull ? "finish-button highlight" : "finish-button"} disabled={!tenant.orders.length} onClick={on.closeOrder}>Close order</button>
     </div>}
 
-    <section className="menu-section">
-      <div><p className="eyebrow">MERCHANT MENU</p><p>{tenant.menuImageUrl ? "Tap the image to view the full menu." : isOwner ? "Upload one menu image so friends can see the options." : "The room owner has not uploaded a menu yet."}</p></div>
-      {tenant.menuImageUrl && <button type="button" className="menu-preview" onClick={on.previewMenu} aria-label={`View ${tenant.name} menu`}><img src={tenant.menuImageUrl} alt={`${tenant.name} menu`} /></button>}
-    </section>
+    {tenant.menuImageUrl
+      ? <section className="menu-section"><button type="button" className="menu-preview" onClick={on.previewMenu} aria-label={`View ${tenant.name} menu`}><img src={tenant.menuImageUrl} alt={`${tenant.name} menu`} /></button></section>
+      : !isOwner && <section className="menu-section"><p>The owner hasn't uploaded a menu yet.</p></section>}
 
-    <div className="order-list-header"><p className="eyebrow">ORDER LIST · {tenant.orders.length}</p><button type="button" className="order-list-toggle" aria-expanded={!listCollapsed} aria-controls={listId} onClick={onToggleList}>{listCollapsed ? "Show list ▾" : "Hide list ▴"}</button></div>
+    <div className="order-list-header"><button type="button" className="order-list-toggle" aria-expanded={!listCollapsed} aria-controls={listId} onClick={onToggleList}>{listCollapsed ? `Show orders (${tenant.orders.length}) ▾` : "Hide orders ▴"}</button></div>
     {!listCollapsed && <OrderTable id={listId} tenant={tenant} viewerId={viewerId} onTogglePaid={on.togglePaid} onEdit={on.editOrder} onDelete={on.deleteOrder} />}
 
-    <button className="add-button" onClick={on.addOrder} disabled={!canAct || orderingClosed || stock.isFull}>{orderingClosed ? "The ordering deadline has passed" : stock.isFull ? `Sold out — max ${stock.max} reached` : <><span>＋</span>{stock.max != null ? `Add order (${stock.remaining} left)` : "Add order"}</>}</button>
+    <button className="add-button" onClick={on.addOrder} disabled={!canAct || orderingClosed || stock.isFull}>{orderingClosed ? "The order deadline has passed" : stock.isFull ? "Sold out" : "Add order"}</button>
     {isOwner && <button className="delete-tenant-button" onClick={on.deleteRoom}>Delete order room</button>}
   </section>;
 }

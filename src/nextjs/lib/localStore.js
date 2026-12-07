@@ -10,10 +10,10 @@ const read = () => {
 };
 const write = (data) => {
   try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); }
-  catch { throw new Error("Penyimpanan lokal penuh. Hapus menu image atau room lama lalu coba lagi."); }
+  catch { throw new Error("This device's storage is full. Delete a menu image or an old room, then try again."); }
 };
 const fail = (message) => { throw new Error(message); };
-const findTenant = (data, tenantId) => data.tenants.find((tenant) => tenant.id === tenantId) || fail("Tenant not found.");
+const findTenant = (data, tenantId) => data.tenants.find((tenant) => tenant.id === tenantId) || fail("Order room not found.");
 const totalQuantity = (orders) => orders.reduce((total, order) => total + Number(order.quantity || 0), 0);
 const AUTO_ARCHIVE_AFTER_MS = 24 * 60 * 60 * 1000;
 
@@ -46,9 +46,9 @@ function tenantDetails(body) {
   const name = body.name?.trim();
   const currencyCode = body.currencyCode || "TWD";
   const deadline = body.orderingDeadline ? new Date(body.orderingDeadline) : null;
-  if (!name) fail("Tenant name is required.");
+  if (!name) fail("Merchant name is required.");
   if (!CURRENCIES.includes(currencyCode)) fail("Currency is invalid.");
-  if (deadline && Number.isNaN(deadline.valueOf())) fail("Ordering deadline is invalid.");
+  if (deadline && Number.isNaN(deadline.valueOf())) fail("Order deadline is invalid.");
   return {
     name,
     description: body.description?.trim() || null,
@@ -90,7 +90,7 @@ export async function localApi(method = "GET", body = {}, profileName = "Guest")
 
   if (action === "menu.upload") {
     const tenant = findTenant(data, body.tenantId);
-    if (!/^data:image\/(webp|jpeg|png);base64,/i.test(body.image || "")) fail("Please choose a valid JPG, PNG, or WebP image.");
+    if (!/^data:image\/(webp|jpeg|png);base64,/i.test(body.image || "")) fail("Choose a JPG, PNG or WebP image.");
     tenant.menuImageUrl = body.image;
     write(data); return { ok: true };
   }
@@ -99,7 +99,7 @@ export async function localApi(method = "GET", body = {}, profileName = "Guest")
     const tenant = findTenant(data, body.tenantId);
     const { order } = body;
     if (tenant.is_archived) fail("This order room is closed.");
-    if (tenant.ordering_deadline && new Date(tenant.ordering_deadline) <= new Date()) fail("The ordering deadline has passed.");
+    if (tenant.ordering_deadline && new Date(tenant.ordering_deadline) <= new Date()) fail("The order deadline has passed.");
     const quantity = Number(order.quantity);
     if (!Number.isInteger(quantity) || quantity < 1) fail("Quantity must be a whole number of at least 1.");
     const fields = { menu: order.menu?.trim(), quantity, price: Math.max(0, Number(order.price) || 0), notes: order.notes?.trim() || null };
@@ -107,7 +107,7 @@ export async function localApi(method = "GET", body = {}, profileName = "Guest")
     const existing = order.id ? tenant.orders.find((item) => item.id === order.id) || fail("Order not found.") : null;
     if (tenant.max_order_quantity != null) {
       const remaining = tenant.max_order_quantity - totalQuantity(tenant.orders) + Number(existing?.quantity || 0);
-      if (quantity > remaining) fail(remaining > 0 ? `Only ${remaining} left in this room.` : "This room is sold out.");
+      if (quantity > remaining) fail(remaining > 0 ? `Only ${remaining} left in this order room.` : "This order room is sold out.");
     }
     if (existing) Object.assign(existing, fields);
     else tenant.orders.push({ id: newId(), ...fields, is_paid: false, ordered_by_line_user_id: LOCAL_VIEWER_ID, ordered_by_name: profileName || "Guest", created_at: new Date().toISOString() });
@@ -128,12 +128,12 @@ export async function localApi(method = "GET", body = {}, profileName = "Guest")
 
   if (action === "order.archive") {
     const tenant = findTenant(data, body.tenantId);
-    if (!tenant.orders.length) fail("There are no active orders to archive.");
+    if (!tenant.orders.length) fail("There are no orders to close.");
     closeTenant(tenant);
     write(data); return { ok: true };
   }
 
-  if (action === "invite.create" || action === "invite.accept") fail("Undangan teman butuh koneksi LINE dan server. Mode offline hanya menyimpan data di perangkat ini.");
+  if (action === "invite.create" || action === "invite.accept") fail("Inviting friends needs LINE and the server. In offline mode, data stays on this device.");
   fail("Unknown action.");
 }
 

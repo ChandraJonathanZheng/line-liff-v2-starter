@@ -6,8 +6,8 @@ const Modal = forwardRef(function Modal({ as: Tag = "section", className = "", l
 });
 export default Modal;
 
-export function ModalHeading({ id, eyebrow, title }) {
-  return <div className="modal-heading"><p className="eyebrow">{eyebrow}</p><h2 id={id}>{title}</h2></div>;
+export function ModalHeading({ id, title }) {
+  return <div className="modal-heading"><h2 id={id}>{title}</h2></div>;
 }
 
 export function ModalActions({ children }) {

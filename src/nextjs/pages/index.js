@@ -11,11 +11,12 @@ import ConfirmDialog from "../components/ui/ConfirmDialog";
 import {
   EmptyState,
   ErrorBanner,
-  LoadingState,
   NoticeBanner,
   OfflineBanner,
   SavingOverlay,
 } from "../components/ui/Feedback";
+import SkeletonList from "../components/ui/Skeleton";
+import Splash from "../components/ui/Splash";
 import { compressMenuImage } from "../lib/menuImage";
 import {
   emptyOrder,
@@ -53,11 +54,41 @@ export default function Home({ liff, liffError }) {
   const [lastArchivedTenant, setLastArchivedTenant] = useState(null);
   const [collapsedOrderLists, setCollapsedOrderLists] = useState([]);
   const [offlineMode, setOfflineMode] = useState(false);
+  const [splash, setSplash] = useState("showing");
+  const [switchingTab, setSwitchingTab] = useState(false);
+  const switchTimerRef = useRef(null);
   const offlineRef = useRef(false);
   const profileNameRef = useRef("");
   const syncingRef = useRef(false);
   const dialogRef = useRef(null);
   const lastFocusedElementRef = useRef(null);
+
+  // Wordmark splash: 3 s on the first open of a session. Sign-in and fetching keep running behind it.
+  const SPLASH_MS = 3000;
+  const SPLASH_FADE_MS = 400;
+  useEffect(() => {
+    let seen = false;
+    try { seen = window.sessionStorage.getItem("splashSeen") === "1"; } catch { /* storage unavailable: show the splash */ }
+    if (seen) { setSplash("hidden"); return undefined; }
+    const leave = window.setTimeout(() => setSplash("leaving"), SPLASH_MS - SPLASH_FADE_MS);
+    // Mark the splash as seen only once it has played: Strict Mode runs this effect twice in development,
+    // and marking it up front made the second run skip the splash.
+    const hide = window.setTimeout(() => {
+      setSplash("hidden");
+      try { window.sessionStorage.setItem("splashSeen", "1"); } catch { /* storage unavailable */ }
+    }, SPLASH_MS);
+    return () => { window.clearTimeout(leave); window.clearTimeout(hide); };
+  }, []);
+
+  // Tab data is already in memory; a short skeleton makes the switch read as a page change.
+  const TAB_SKELETON_MS = 250;
+  const changeTab = useCallback((tab) => {
+    setActiveTab(tab);
+    setSwitchingTab(true);
+    window.clearTimeout(switchTimerRef.current);
+    switchTimerRef.current = window.setTimeout(() => setSwitchingTab(false), TAB_SKELETON_MS);
+  }, []);
+  useEffect(() => () => window.clearTimeout(switchTimerRef.current), []);
 
   const enableOfflineMode = useCallback(() => {
     if (offlineRef.current) return;
@@ -78,7 +109,7 @@ export default function Home({ liff, liffError }) {
         /* treated as missing token */
       }
       if (!idToken)
-        throw unreachable("Reopen this Apps from LINE and enter again!");
+        throw unreachable("Open this app from LINE again and sign in.");
       let response;
       try {
         response = await fetch("/api/app", {
@@ -90,7 +121,7 @@ export default function Home({ liff, liffError }) {
           ...(body ? { body: JSON.stringify(body) } : {}),
         });
       } catch {
-        throw unreachable("Connect Server Failed.");
+        throw unreachable("Can't reach the server.");
       }
       const payload = await response.json().catch(() => ({}));
       // Expired ID token: LIFF does not refresh it, so log in again once to get a fresh one.
@@ -103,14 +134,14 @@ export default function Home({ liff, liffError }) {
           window.sessionStorage.setItem("lineReloginAttempted", "1");
           liff.logout();
           liff.login({ redirectUri: window.location.href });
-          throw new Error("Sesi LINE kedaluwarsa, masuk ulang…");
+          throw new Error("Your LINE session expired. Signing in again…");
         }
         throw unreachable(payload.error);
       }
       if (response.ok) window.sessionStorage.removeItem("lineReloginAttempted");
       if (response.status >= 500)
-        throw unreachable(payload.error || "Server error.");
-      if (!response.ok) throw new Error(payload.error || "Request failed.");
+        throw unreachable(payload.error || "Server error. Try again.");
+      if (!response.ok) throw new Error(payload.error || "Request failed. Try again.");
       return payload;
     },
     [liff],
@@ -153,14 +184,14 @@ export default function Home({ liff, liffError }) {
           synced += 1;
         } catch (syncError) {
           if (syncError.retryable) break;
-          setError(`"${tenant.name}" fail to sync: ${syncError.message}`);
+          setError(`Couldn't sync "${tenant.name}": ${syncError.message}`);
         }
       }
     } finally {
       syncingRef.current = false;
     }
     if (synced)
-      setNotice(`${synced} offline room successfully synced to the server.`);
+      setNotice(`${synced} offline ${synced === 1 ? "room" : "rooms"} synced to the server.`);
     return synced > 0;
   }, [serverRequest]);
 
@@ -385,8 +416,8 @@ export default function Home({ liff, liffError }) {
     if (quantity > activeStock.allowed) {
       setOrderError(
         activeStock.allowed > 0
-          ? `Only ${activeStock.allowed} left in this room.`
-          : "This room is sold out.",
+          ? `Only ${activeStock.allowed} left in this order room.`
+          : "This order room is sold out.",
       );
       return;
     }
@@ -470,15 +501,15 @@ export default function Home({ liff, liffError }) {
       const liffId = process.env.LIFF_ID;
       if (!liffId)
         throw new Error(
-          "LIFF is not configured. Please contact the app owner.",
+          "Invites aren't set up yet. Contact the app owner.",
         );
       const url = `https://liff.line.me/${liffId}?invite=${encodeURIComponent(token)}`;
       if (!liff?.isApiAvailable("shareTargetPicker"))
         throw new Error(
-          "Friend sharing is available only in a supported LINE app.",
+          "Sharing works only in the LINE app.",
         );
       await liff.shareTargetPicker(
-        [{ type: "text", text: `Join my ${tenant.name} order group: ${url}` }],
+        [{ type: "text", text: `Join my ${tenant.name} order room: ${url}` }],
         { isMultiple: true },
       );
     } catch (requestError) {
@@ -514,7 +545,7 @@ export default function Home({ liff, liffError }) {
       await api("POST", { action: "order.archive", tenantId: activeTenant.id });
       setModal(null);
       setLastArchivedTenant(activeTenant);
-      setActiveTab("archive");
+      changeTab("archive");
       setNotice(`${activeTenant.name} is closed and has moved to History.`);
       await loadTenants();
     } catch (requestError) {
@@ -539,8 +570,9 @@ export default function Home({ liff, liffError }) {
       .join("\n");
     try {
       if (!liff?.isApiAvailable("shareTargetPicker"))
-        throw new Error("Sharing is available only in a supported LINE app.");
-      await liff.shareTargetPicker(
+        throw new Error("Sharing works only in the LINE app.");
+      // shareTargetPicker resolves with a result only when the message was sent; cancelling resolves with nothing.
+      const result = await liff.shareTargetPicker(
         [
           {
             type: "text",
@@ -549,7 +581,7 @@ export default function Home({ liff, liffError }) {
         ],
         { isMultiple: true },
       );
-      setNotice("Order summary is ready to share in LINE.");
+      if (result) setNotice("Order summary sent in LINE.");
     } catch (requestError) {
       setError(requestError.message);
     }
@@ -559,6 +591,7 @@ export default function Home({ liff, liffError }) {
   const historyTenants = tenants.filter(isRecentlyArchived);
   const visibleTenants =
     activeTab === "archive" ? historyTenants : activeTenants;
+  const showSkeleton = (dataState === "loading" && !isWorking) || switchingTab;
 
   return (
     <>
@@ -580,14 +613,15 @@ export default function Home({ liff, liffError }) {
       <TopTabs
         activeTab={activeTab}
         counts={{ order: activeTenants.length, archive: historyTenants.length }}
-        onChange={setActiveTab}
+        onChange={(tab) => tab !== activeTab && changeTab(tab)}
       />
+      {splash !== "hidden" && <Splash leaving={splash === "leaving"} />}
       {isWorking && <SavingOverlay />}
       <main className="order-page">
         <div className="tenant-list">
           {offlineMode && <OfflineBanner liffError={liffError} />}
           {loginState === "loading" && !liffError && (
-            <p className="liff-notice">Checking LINE login…</p>
+            <p className="liff-notice">Checking LINE sign-in…</p>
           )}
           {error && <ErrorBanner message={error} />}
           {notice && (
@@ -606,12 +640,14 @@ export default function Home({ liff, liffError }) {
               }
             />
           )}
-          {(dataState === "loading" || isWorking) && (
-            <LoadingState
-              label={isWorking ? "Saving changes…" : "Loading order rooms…"}
+          {showSkeleton && (
+            <SkeletonList
+              variant={activeTab}
+              count={Math.min(Math.max(visibleTenants.length, 1), 3)}
             />
           )}
-          {dataState === "ready" &&
+          {!showSkeleton &&
+            dataState === "ready" &&
             !visibleTenants.length &&
             (activeTab === "archive" ? (
               <EmptyState
@@ -620,18 +656,19 @@ export default function Home({ liff, liffError }) {
               />
             ) : (
               <EmptyState
-                title="No active orders"
+                title="No active order rooms"
                 text="Create an order room, then invite friends to order together."
-                actionLabel="Create an order room"
+                actionLabel="Create order room"
                 onAction={() => openTenant()}
                 actionDisabled={loginState !== "ready"}
               />
             ))}
-          {visibleTenants.map((tenant, index) =>
+          {!showSkeleton && visibleTenants.map((tenant, index) =>
             tenant.is_archived ? (
               <ArchiveCard
                 key={tenant.id}
                 tenant={tenant}
+                revealIndex={index}
                 open={openArchiveTenantId === tenant.id}
                 onToggle={() =>
                   setOpenArchiveTenantId((current) =>
@@ -643,7 +680,7 @@ export default function Home({ liff, liffError }) {
               <OrderCard
                 key={tenant.id}
                 tenant={tenant}
-                index={index}
+                revealIndex={index}
                 viewerId={viewerId}
                 offlineMode={offlineMode}
                 canAct={loginState === "ready"}
@@ -678,13 +715,13 @@ export default function Home({ liff, liffError }) {
               />
             ),
           )}
-          {activeTab === "order" && visibleTenants.length > 0 && (
+          {!showSkeleton && activeTab === "order" && visibleTenants.length > 0 && (
             <button
               className="add-tenant-button"
               onClick={() => openTenant()}
               disabled={loginState !== "ready"}
             >
-              <span>＋</span> Create order room
+              Create order room
             </button>
           )}
         </div>
@@ -724,7 +761,6 @@ export default function Home({ liff, liffError }) {
         <ConfirmDialog
           ref={dialogRef}
           id="delete-order-title"
-          eyebrow="DELETE ORDER"
           title="Delete this order?"
           confirmLabel="Delete"
           onCancel={() => setModal(null)}
@@ -739,9 +775,8 @@ export default function Home({ liff, liffError }) {
         <ConfirmDialog
           ref={dialogRef}
           id="delete-room-title"
-          eyebrow="DELETE ROOM"
           title={`Delete ${activeTenant?.name}?`}
-          confirmLabel="Delete room"
+          confirmLabel="Delete order room"
           onCancel={() => setModal(null)}
           onConfirm={deleteTenant}
         >
@@ -755,10 +790,8 @@ export default function Home({ liff, liffError }) {
         <ConfirmDialog
           ref={dialogRef}
           id="archive-dialog-title"
-          icon="✓"
-          eyebrow="CLOSE ORDER"
           title={`Close ${activeTenant?.name}?`}
-          confirmLabel="Close & archive"
+          confirmLabel="Close order"
           confirmVariant="primary"
           onCancel={() => setModal(null)}
           onConfirm={archiveOrders}

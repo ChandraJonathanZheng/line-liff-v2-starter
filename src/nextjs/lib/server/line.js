@@ -10,7 +10,7 @@ export async function getLineIdentity(request) {
   }
   const clientId = process.env.LINE_CHANNEL_ID || process.env.LIFF_ID?.split("-")[0];
   if (!clientId) throw new Error("Server is missing LINE_CHANNEL_ID.");
-  if (!token) throw new LineAuthError("Missing LINE authentication.", "missing_token");
+  if (!token) throw new LineAuthError("Open this app from LINE again and sign in.", "missing_token");
 
   const response = await fetch("https://api.line.me/oauth2/v2.1/verify", {
     method: "POST",
